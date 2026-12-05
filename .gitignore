@@ -1,0 +1,5 @@
+.DS_Store
+dist/
+test/browser/mic-in-use
+test/mic-level/MicMatrix.app/
+test/mic-level/results-*.txt

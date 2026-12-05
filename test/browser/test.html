@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>mic repro</title>
+<body>mic repro</body>
+<script>
+// Microphone request patterns, to see which ones put Firefox/Zen's voice-processing unit in bypass.
+//   mode=two                 processed track, then Meet's raw track 12 ms later (as traced in bug 1896938 comment 71)
+//   mode=raw-then-processed  raw track first, then a processed one
+//   mode=aec-no-ns           one track: echo cancellation without noise suppression
+//   mode=agc-only            one track: only auto gain
+//   mode=raw-only            one raw track (should stay raw and never use the voice unit)
+//   mode=apply               processed track, later switched to raw with applyConstraints
+//   mode=single              one processed track (control)
+// Nothing is recorded: the page only measures levels and posts them to the local test server.
+const mode = new URLSearchParams(location.search).get("mode") || "two";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const report = (o) =>
+  fetch("/report", {
+    method: "POST",
+    body: JSON.stringify(Object.assign({ mode, w: Date.now() }, o)),
+  }).catch(() => {});
+
+function meter(stream) {
+  const ctx = new AudioContext();
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  ctx.createMediaStreamSource(stream).connect(analyser);
+  const buf = new Float32Array(analyser.fftSize);
+  let sum = 0, n = 0, peak = 0;
+  const id = setInterval(() => {
+    analyser.getFloatTimeDomainData(buf);
+    for (const v of buf) {
+      sum += v * v;
+      n++;
+      if (Math.abs(v) > peak) peak = Math.abs(v);
+    }
+  }, 50);
+  const db = (x) => (x > 0 ? +(20 * Math.log10(x)).toFixed(1) : null);
+  return {
+    read() {
+      const r = { rmsDb: db(n ? Math.sqrt(sum / n) : 0), peakDb: db(peak) };
+      sum = 0; n = 0; peak = 0;
+      return r;
+    },
+    stop() { clearInterval(id); ctx.close(); },
+  };
+}
+
+const settings = (stream) => {
+  const t = stream.getAudioTracks()[0];
+  const s = t.getSettings();
+  return { ec: s.echoCancellation, ns: s.noiseSuppression, agc: s.autoGainControl, label: t.label };
+};
+const PROCESSED = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const MEET_RAW = {
+  latency: 0.01,
+  echoCancellation: { exact: false },
+  autoGainControl: { exact: false },
+  noiseSuppression: { exact: false },
+  voiceIsolation: { exact: false },
+};
+const FIRST = {
+  "two": PROCESSED,
+  "raw-then-processed": RAW,
+  "aec-no-ns": { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
+  "agc-only": { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+  "raw-only": RAW,
+  "apply": PROCESSED,
+  "single": PROCESSED,
+};
+
+(async () => {
+  try {
+    await report({ step: "start", patched: window.__macMicFix || window.__meetMicFix || null, ua: navigator.userAgent });
+    const A = await navigator.mediaDevices.getUserMedia({ audio: FIRST[mode] });
+    const mA = meter(A);
+    await report({ step: "A-open", A: settings(A) });
+    let B = null, mB = null;
+    if (mode === "two") {
+      await sleep(12);
+      B = await navigator.mediaDevices.getUserMedia({ audio: MEET_RAW, video: false });
+      mB = meter(B);
+      await report({ step: "B-open", A: settings(A), B: settings(B) });
+    }
+    await sleep(5000);
+    await report({ step: "phase-1", levelA: mA.read(), levelB: mB ? mB.read() : null });
+
+    if (mode === "raw-then-processed") {
+      B = await navigator.mediaDevices.getUserMedia({ audio: PROCESSED });
+      mB = meter(B);
+      await report({ step: "B-open", A: settings(A), B: settings(B) });
+    } else if (mode === "apply") {
+      await A.getAudioTracks()[0].applyConstraints(RAW);
+      await report({ step: "A-applied", A: settings(A) });
+    }
+    for (let i = 0; i < 3; i++) {
+      await sleep(5500);
+      await report({ step: "phase-2", levelA: mA.read(), levelB: mB ? mB.read() : null });
+    }
+
+    for (const s of [A, B]) if (s) s.getTracks().forEach((t) => t.stop());
+    mA.stop();
+    if (mB) mB.stop();
+    await sleep(500);
+    await report({ step: "done" });
+  } catch (e) {
+    await report({ step: "error", error: String(e) });
+  }
+})();
+</script>
