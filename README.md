@@ -2,15 +2,17 @@
 
 A Firefox extension that fixes a Firefox bug on macOS: websites such as Google Meet get almost no
 sound from the built-in MacBook microphone. Other people barely hear you, and the site's mic meter
-hardly moves. External microphones, AirPods and the iPhone Continuity mic are not affected.
+hardly moves. Only the built-in microphone has been tested; other microphones may or may not be
+affected.
 
 It works in Firefox and in Firefox-based browsers such as Zen. On Windows and Linux it does nothing.
 
 ## Install
 
-- **From addons.mozilla.org:** link coming once the listing is approved.
-- **By hand:** download the `.xpi` from the releases page, or zip the `extension/` folder, then in
-  Firefox open `about:debugging` → This Firefox → Load Temporary Add-on (removed on restart).
+- **From addons.mozilla.org:**
+  [Mic Volume Fix for Mac](https://addons.mozilla.org/firefox/addon/mic-volume-fix-for-mac/).
+- **From source, for testing changes:** build the zip with `scripts/package.sh`, then in Firefox
+  open `about:debugging` → This Firefox → Load Temporary Add-on (removed on restart).
 
 Remove it once Firefox fixes the bug (see below); it does no harm in the meantime.
 
